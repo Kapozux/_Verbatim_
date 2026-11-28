@@ -23,7 +23,7 @@ import os
 import sqlite3
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import wraps
 
 import config
@@ -34,6 +34,7 @@ PRICES_PATH = os.path.join(config.DATA_DIR, 'prices.json')
 # 美元 / 百万 token。'tiers' 按 prompt token 数分档（Gemini Pro 超 20 万 token 更贵）：
 # [(上限, 输入, 输出), ...]，最后一档上限 None。audio_in：音频模态输入单价（没有则同 input）。
 # cached：命中上下文缓存的输入单价（没有则同 input）。
+# free_until：'YYYY-MM-DD'，到这一天（含，按本机日期）为止记 $0，第二天起自动按这一条的单价算。
 PRICES = {
     'gemini-2.5-flash':      {'input': 0.30, 'audio_in': 1.00, 'output': 2.50, 'cached': 0.075},
     'gemini-flash-latest':   {'input': 0.30, 'audio_in': 1.00, 'output': 2.50, 'cached': 0.075},
@@ -46,10 +47,10 @@ PRICES = {
     'gemini-3.1-flash-lite': {'input': 0.25, 'output': 1.50},       # 2026-10-02 官网价（音频 / 缓存价没查，摘要和标签用不到）
     'gemini-3.5-flash':      {'input': 1.50, 'audio_in': 1.50, 'output': 9.00, 'cached': 0.15},
     'gemini-3.8-flash':      {'input': 0.75, 'output': 3.75, 'cached': 0.075},   # 2026 年底前的优惠价；2027-01-01 起 1.50 / 7.50
-    # 语音合成（播客）：输出是音频 token，25 个 / 秒。官网写 2026 年底前标准档免费，这里记的是之后的价，
-    # 免费期内费用页会多算（10 分钟约 $0.27）
-    'gemini-3.8-flash-tts':      {'input': 1.00, 'output': 18.0},
-    'gemini-3.8-flash-lite-tts': {'input': 1.00, 'output': 12.0},
+    # 语音合成（播客）：输出是音频 token，25 个 / 秒。官网写 2026 年底前标准档免费：免费期内记 $0，
+    # 单价是之后的价（10 分钟约 $0.27），2027-01-01 起自动按它算
+    'gemini-3.8-flash-tts':      {'input': 1.00, 'output': 18.0, 'free_until': '2026-12-31'},
+    'gemini-3.8-flash-lite-tts': {'input': 1.00, 'output': 12.0, 'free_until': '2026-12-31'},
     # 阿里云百炼 DeepSeek V4 Flash：上线时公布输入 1 元、输出 2 元 / 百万 token（按 7.1 折美元）。
     # 百炼控制台的实价变了就在 prices.json 里覆盖。
     'deepseek-v4-flash':     {'input': 0.14, 'audio_in': 0.14, 'output': 0.28, 'cached': 0.03},
@@ -174,12 +175,27 @@ def _price_for(model):
     return table.get(best) if best else None
 
 
+def _today():
+    return date.today()
+
+
+def _free_on(p, day):
+    """这条单价在 day 这天是否还在免费期（free_until 当天算免费）。日期写错 → 不当免费。"""
+    try:
+        return day <= date.fromisoformat(p['free_until'])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def estimate_cost(model, input_tokens=0, output_tokens=0, audio_tokens=0,
-                  cached_tokens=0, thinking_tokens=0, audio_seconds=0):
-    """按价格表算美元；模型没价 → None。thinking 按输出计价（Gemini 就是这么收的）。"""
+                  cached_tokens=0, thinking_tokens=0, audio_seconds=0, today=None):
+    """按价格表算美元；模型没价 → None。thinking 按输出计价（Gemini 就是这么收的）。
+    today：按哪一天的价算（默认今天），只影响带 free_until 的模型。"""
     p = _price_for(model or '')
     if not p:
         return None
+    if _free_on(p, today or _today()):
+        return 0.0
     if 'per_audio_hour' in p:
         return round(audio_seconds / 3600.0 * p['per_audio_hour'], 6) if audio_seconds else None
     prompt_total = input_tokens
