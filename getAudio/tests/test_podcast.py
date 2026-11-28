@@ -24,6 +24,9 @@ import downloader  # noqa: E402
 import podcast  # noqa: E402
 import usage  # noqa: E402
 
+import datetime  # noqa: E402
+usage._today = lambda: datetime.date(2027, 1, 1)     # 语音合成的免费期（到 2026 年底）之后：下面要看到合成记了钱
+
 ok = {}
 SHORT = ['Small teams ship faster than big ones.', 'Talk to users every single week.',
          'Hiring too early kills most startups.']
