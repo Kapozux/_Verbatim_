@@ -180,11 +180,13 @@ def _today():
 
 
 def _free_on(p, day):
-    """这条单价在 day 这天是否还在免费期（free_until 当天算免费）。日期写错 → 不当免费。"""
+    """这条单价在 day 这天是否还在免费期（free_until 当天算免费）。日期写错 → 不当免费。
+    只认 YYYY-MM-DD：'20261231' 这种写法 Python 3.11 起 fromisoformat 也收、3.9 不收，统一不认。"""
     try:
-        return day <= date.fromisoformat(p['free_until'])
+        until = date.fromisoformat(p['free_until'])
     except (KeyError, TypeError, ValueError):
         return False
+    return until.isoformat() == p['free_until'] and day <= until
 
 
 def estimate_cost(model, input_tokens=0, output_tokens=0, audio_tokens=0,

@@ -24,9 +24,13 @@ def on(day):
 
 def book(model, purpose='podcast-tts'):
     """照 podcast.tts 的样子记一笔，回 (cost_usd, cost_source)。"""
+    with sqlite3.connect(usage.DB_PATH) as db:
+        last = db.execute('select coalesce(max(id), 0) from calls').fetchone()[0]
     usage.record('gemini', model, purpose, input_tokens=100, output_tokens=15000)
     with sqlite3.connect(usage.DB_PATH) as db:
-        return db.execute('select cost_usd, cost_source from calls order by id desc limit 1').fetchone()
+        rows = db.execute('select cost_usd, cost_source from calls where id > ?', (last,)).fetchall()
+    # record 落账失败是吞掉的：没有正好一条新行就算没记上，不拿上一笔来冒充
+    return rows[0] if len(rows) == 1 else None
 
 
 def set_prices(obj):
@@ -64,5 +68,7 @@ t.check('覆盖里的截止日过了：按用户的价', book(TTS)[0] == round((
 set_prices({TTS: {'input': 1.00, 'output': 18.0, 'free_until': 'end of 2026'}})
 on(date(2026, 11, 28))
 t.check('截止日写错了：不当免费，按原价记', book(TTS)[0] == LIST, book(TTS))
+set_prices({TTS: {'input': 1.00, 'output': 18.0, 'free_until': '20261231'}})
+t.check('截止日不是 YYYY-MM-DD（20261231）：不当免费', book(TTS)[0] == LIST, book(TTS))
 
 t.finish()
