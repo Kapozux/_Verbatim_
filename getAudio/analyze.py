@@ -249,17 +249,24 @@ _LANG_LINES = {
     'auto': '**Output language: follow the language of the source content.**',
     'en': '**Output language: write the ENTIRE output in English '
           '(headings, labels, and body). Keep verbatim quotes in their original language.**',
-    'zh': '**输出语言：全文用中文（标题、标签、正文）。逐字引文保留原语言。**',
+    'zh': '**输出语言：全文用简体中文（标题、标签、正文），不要写成繁体。逐字引文照抄原文，不改语言、不改简繁。**',
 }
+# 来源本身是繁体时用这句（不写简繁，跟 #11 之前一样）
+_LANG_LINE_ZH_TRAD_SOURCE = '**输出语言：全文用中文（标题、标签、正文）。逐字引文保留原语言。**'
 
 
 def _lang_line(lang, episodes=None):
     """'auto' 时按证据卡里的原话判断中英，明确写进提示词——只写「跟随原文」时模型会跟着中文提示词写中文
-    （2026-10-03 All-In 英文笔记本的综述成了中文）。判断不了才退回「跟随原文」。"""
-    if (lang or 'auto') == 'auto' and episodes:
+    （2026-10-03 All-In 英文笔记本的综述成了中文）。判断不了才退回「跟随原文」。
+    中文要写明简体：只写「用中文」时模型偶尔整篇写成繁体（#11）。原话本身是繁体的不写这句。"""
+    quotes = ''
+    if episodes:
         import textlang
         quotes = ' '.join(str(c.get('quote') or '') for e in episodes for c in (e.get('cards') or [])[:40])
-        lang = textlang.detect(quotes) or 'auto'
+        if (lang or 'auto') == 'auto':
+            lang = textlang.detect(quotes) or 'auto'
+        if lang == 'zh' and textlang.is_traditional(quotes):
+            return _LANG_LINE_ZH_TRAD_SOURCE
     return _LANG_LINES.get(lang or 'auto', _LANG_LINES['auto'])
 
 
@@ -698,7 +705,10 @@ def _cards_lang_rule(transcript_text):
         return ('\n\nWrite obs and topic in English — the transcript is in English. Keep quote verbatim, '
                 'and keep layer values exactly as listed (转写自证 / 他的主张 / 外部核实).')
     if lang == 'zh':
-        return '\n\nobs、topic 用中文写（转写是中文）。quote 照抄原话，layer 只用列出的三个值。'
+        if textlang.is_traditional(transcript_text):
+            return '\n\nobs、topic 用中文写（转写是中文）。quote 照抄原话，layer 只用列出的三个值。'
+        # 写明简体：obs / topic 写成繁体的话，后面的画像、镜头会跟着繁体（#11）
+        return '\n\nobs、topic 用简体中文写（转写是简体中文）。quote 照抄原话，layer 只用列出的三个值。'
     return ''
 
 
