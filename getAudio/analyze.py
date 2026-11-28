@@ -255,18 +255,19 @@ _LANG_LINES = {
 _LANG_LINE_ZH_TRAD_SOURCE = '**输出语言：全文用中文（标题、标签、正文）。逐字引文保留原语言。**'
 
 
-def _lang_line(lang, episodes=None):
+def _lang_line(lang, episodes=None, text=''):
     """'auto' 时按证据卡里的原话判断中英，明确写进提示词——只写「跟随原文」时模型会跟着中文提示词写中文
     （2026-10-03 All-In 英文笔记本的综述成了中文）。判断不了才退回「跟随原文」。
     中文要写明简体：只写「用中文」时模型偶尔整篇写成繁体（#11）。原话本身是繁体的不写这句。"""
-    quotes = ''
+    import textlang
     if episodes:
-        import textlang
         quotes = ' '.join(str(c.get('quote') or '') for e in episodes for c in (e.get('cards') or [])[:40])
         if (lang or 'auto') == 'auto':
             lang = textlang.detect(quotes) or 'auto'
-        if lang == 'zh' and textlang.is_traditional(quotes):
-            return _LANG_LINE_ZH_TRAD_SOURCE
+        text = quotes
+    # text：没有证据卡的调用方（小红书报告）传来源文本，只用来看是不是繁体，不用来判中英
+    if lang == 'zh' and textlang.is_traditional(text):
+        return _LANG_LINE_ZH_TRAD_SOURCE
     return _LANG_LINES.get(lang or 'auto', _LANG_LINES['auto'])
 
 
@@ -1318,7 +1319,7 @@ def xhs_report(note_dirs, title='小红书调研报告', on_progress=None, lang=
     digest = json.dumps(extractions, ensure_ascii=False, indent=1)[:_SYNTH_CHAR_LIMIT]
     report = _call_gemini(XHS_REPORT_PROMPT.format(
         n=len(extractions), title=title, digest=digest,
-        lang_line=_lang_line(lang)), purpose='xhs')
+        lang_line=_lang_line(lang, text=digest)), purpose='xhs')
     return report, extractions
 
 
