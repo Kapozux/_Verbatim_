@@ -2639,6 +2639,27 @@ def _notebook_regs():
     return out
 
 
+def _forget_transcripts(task_ids):
+    """转写的结果目录删掉之后的级联，单条删除和清空全部共用。只传真的删掉了的 id。
+
+    笔记本登记表里还挂着它的话，来源栏会把它当成「转写中」、一直轮询；tasks.db 的行也要删。
+    博主频道里的期不动（那是频道的一部分，chain.json 里的 task_id 留着，下次同步才不会重转、重花钱）。
+    每个笔记本的登记表读一次、有变化才写一次，和这批 id 有多少无关。
+    """
+    gone = set(task_ids)
+    if not gone:
+        return
+    with _chain_write_lock:
+        for cid, _name, reg in _notebook_regs():
+            if not any(r.get('task_id') in gone for r in reg['recordings']):
+                continue
+            reg['recordings'] = [r for r in reg['recordings'] if r.get('task_id') not in gone]
+            for f in reg.get('folders') or []:
+                f['items'] = [x for x in f.get('items') or [] if x not in gone]
+            _reg_save(cid, reg)
+    taskdb.delete_many(gone)
+
+
 @app.route('/api/history/<task_id>/delete_preview')
 def api_history_delete_preview(task_id):
     """删之前先看：哪些笔记本把这条转写当来源（删了会从它们里面拿掉）。"""
@@ -2662,17 +2683,7 @@ def api_history_delete(task_id):
     if os.path.isdir(task_dir):
         shutil.rmtree(task_dir, ignore_errors=True)
         library.changed(task_id)
-        # 级联：笔记本登记表里还挂着它的话，来源栏会把它当成「转写中」、一直轮询。
-        # 博主频道里的期不动（那是频道的一部分，chain.json 里的 task_id 留着，下次同步才不会重转、重花钱）
-        with _chain_write_lock:
-            for cid, _name, reg in _notebook_regs():
-                if not any(r.get('task_id') == task_id for r in reg['recordings']):
-                    continue
-                reg['recordings'] = [r for r in reg['recordings'] if r.get('task_id') != task_id]
-                for f in reg.get('folders') or []:
-                    f['items'] = [x for x in f.get('items') or [] if x != task_id]
-                _reg_save(cid, reg)
-        taskdb.delete(task_id)
+        _forget_transcripts([task_id])
         return jsonify({'ok': True})
     return jsonify({'error': 'Not found'}), 404
 
@@ -2820,6 +2831,7 @@ def api_history_clear():
 
     deleted = 0
     skipped = 0
+    gone = []
     for name in os.listdir(results_dir):
         if not _is_valid_task_id(name):
             continue
@@ -2831,6 +2843,9 @@ def api_history_clear():
             shutil.rmtree(task_dir, ignore_errors=True)
             library.changed(name)
             deleted += 1
+            if not os.path.isdir(task_dir):   # 没删成的（文件被占用等）不级联，不然笔记本里丢了一条还在的转写
+                gone.append(name)
+    _forget_transcripts(gone)
 
     return jsonify({'ok': True, 'deleted': deleted, 'skipped': skipped})
 
