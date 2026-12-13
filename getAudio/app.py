@@ -5816,7 +5816,11 @@ def _local_audio(task_id):
             meta = json.load(f)
     except (OSError, ValueError):
         return ''
-    return _kept_audio(task_dir, meta if isinstance(meta, dict) else {})
+    if not isinstance(meta, dict):
+        return ''
+    if meta.get('clip'):      # 只转了视频里的一段：保留的音频从那一段的开头算 0，转写的时间却是整个视频的，对不上
+        return ''
+    return _kept_audio(task_dir, meta)
 
 
 def _make_clip(task_id, start, dur):

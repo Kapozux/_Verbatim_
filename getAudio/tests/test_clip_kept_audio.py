@@ -99,4 +99,13 @@ t.check('tid 不合法：片段接口照旧 400', r.status_code == 400, f'{r.sta
 r = c.get(f'/api/history/{tid4}/audio')
 t.check('播放器接口：文件不存在照旧 404', r.status_code == 404, f'{r.status_code}')
 
+# ---- 只转了视频里一段的（meta.clip）：保留的音频从那一段开头算 0，转写时间是整个视频的，不能拿来切 ----
+tid, d, audio = recording()
+mp = os.path.join(d, 'meta.json')
+with open(mp, encoding='utf-8') as f:
+    m = json.load(f)
+m['clip'] = '600-700'
+with open(mp, 'w', encoding='utf-8') as f:
+    json.dump(m, f)
+t.check('只转了一段的：_local_audio 不用保留的那份', A._local_audio(tid) == '', repr(A._local_audio(tid)))
 t.finish()
