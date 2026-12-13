@@ -3062,10 +3062,35 @@ def _backfill_source_links():
         print(f'[backfill] source links filled for {fixed} transcripts')
 
 
+def _reusable_result_meta(task_id, require_speakers=False):
+    """这份转写结果能不能直接拿来用：transcript.json 和 meta.json 都在，require_speakers 开着时还得带说话人标签。
+    能用返回 meta，不能用返回 None。"""
+    if not _is_valid_task_id(task_id):
+        return None
+    d = os.path.join(config.RESULTS_FOLDER, task_id)
+    if not os.path.isfile(os.path.join(d, 'transcript.json')):
+        return None
+    try:
+        with open(os.path.join(d, 'meta.json'), 'r', encoding='utf-8') as f:
+            meta = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(meta, dict):
+        return None
+    if require_speakers and not _has_speaker_labels(d, meta):
+        return None
+    return meta
+
+
+_META_DATE_RE = re.compile(r'\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?')
+
+
 def _video_id_index(require_speakers=False):
     """{video_id: task_id}：扫所有已完成转写，从 meta.filename 里的 [id] 回填。
 
     用于去重复用——同一个视频（同 video_id）之前转写过就直接拿旧结果。
+    同一个 video_id 有好几份结果（单期重转写不删旧的那份）时取 meta.date 最新的；日期缺失 / 格式坏的
+    排在有日期的后面，再按 task_id 定先后——不看 os.listdir 的顺序，那个顺序跟新旧无关。
     require_speakers：只认带说话人标签的旧结果（要按说话人剔除连麦嘉宾时，
     旧 whisper / 字幕 / 老 gemini 引擎的结果不算数，得重转）。
     """
@@ -3073,25 +3098,27 @@ def _video_id_index(require_speakers=False):
     rd = config.RESULTS_FOLDER
     if not os.path.isdir(rd):
         return idx
+    best = {}                      # video_id -> (日期, task_id)，留最大的
+
+    def offer(vid, key):
+        if isinstance(vid, str) and vid and (vid not in best or key > best[vid]):
+            best[vid] = key
+
     for name in os.listdir(rd):
-        if name.startswith('_') or not _is_valid_task_id(name):
+        if name.startswith('_'):
             continue
-        d = os.path.join(rd, name)
-        if not os.path.isfile(os.path.join(d, 'transcript.json')):
+        meta = _reusable_result_meta(name, require_speakers)
+        if meta is None:
             continue
-        try:
-            with open(os.path.join(d, 'meta.json'), 'r', encoding='utf-8') as f:
-                meta = json.load(f)
-        except Exception:
-            continue
-        if require_speakers and not _has_speaker_labels(d, meta):
-            continue
-        if meta.get('video_id'):
-            idx.setdefault(meta['video_id'], name)
-        m = _VID_IN_NAME.search(meta.get('filename', '') or '')
+        date = meta.get('date')
+        date = date[:19].replace('T', ' ') if isinstance(date, str) and _META_DATE_RE.match(date) else ''
+        key = (date, name)
+        offer(meta.get('video_id'), key)
+        fn = meta.get('filename')
+        m = _VID_IN_NAME.search(fn if isinstance(fn, str) else '')
         if m:
-            idx.setdefault(m.group(1), name)
-    return idx
+            offer(m.group(1), key)
+    return {vid: key[1] for vid, key in best.items()}
 
 
 def _has_speaker_labels(result_dir, meta):
@@ -3537,14 +3564,35 @@ def _run_chain(state):
             print(f'[chain {chain_id[:8]}] 同步：新视频 {len(fresh_videos)} 期，总库保留 {len(prev_videos)} 期')
 
         # 去重复用：之前已转写过的（同 video_id）直接复用旧结果，跳过下载+转写
-        idx = _video_id_index(require_speakers=state.get('require_speakers', False))
+        # Continue / 同步先认这位博主上一轮已经指着的那份：单期重转写之后同一个 video_id 有新旧两份结果，
+        # 直接查索引会把这期指回别的那份，再对着它重抽一遍证据卡（#40）。转写还在（require_speakers 开着时
+        # 还得带说话人标签）就原样接回，来源标记也照上一轮的；没有可用的才查索引。
+        need_speakers = state.get('require_speakers', False)
+        kept_by_vid, kept_by_url = {}, {}
+        for pv in prev_videos:
+            if not pv.get('task_id') or _reusable_result_meta(pv['task_id'], need_speakers) is None:
+                continue
+            if pv.get('video_id'):
+                kept_by_vid.setdefault(pv['video_id'], pv)
+            if pv.get('video_url'):
+                kept_by_url.setdefault(pv['video_url'], pv)
+        idx = _video_id_index(require_speakers=need_speakers)
         for v in videos:
+            pv = kept_by_vid.get(v.get('video_id')) or kept_by_url.get(v.get('video_url'))
+            if pv:
+                v['task_id'] = pv['task_id']
+                v['status'] = 'done'
+                if pv.get('source'):
+                    v['source'] = pv['source']
+                else:
+                    v.pop('source', None)
+                continue
             tid = v['video_id'] and idx.get(v['video_id'])
             if tid:
                 v['task_id'] = tid
                 v['status'] = 'done'
                 v['source'] = 'reused'
-        reused = sum(1 for v in videos if v.get('source') == 'reused')
+        reused = sum(1 for v in videos if v.get('status') == 'done')   # 不用下载的：沿用上一轮的 + 复用别处转写过的
 
         # Continue 复用上一轮**失败但音频还在**的任务：上面这份 videos 是按 probe
         # 结果新建的（task_id 全是 None），而去重索引只认已经成功落盘的转写，
