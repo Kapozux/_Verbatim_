@@ -2538,8 +2538,7 @@ def api_history_detail(task_id):
         author = _chain_author_for(task_id, meta.get('filename'))
         if author:
             meta['creator'] = author
-    has_audio = bool(meta.get('audio_ext')) and os.path.isfile(
-        os.path.join(task_dir, f"audio{meta.get('audio_ext')}"))
+    has_audio = bool(_kept_audio(task_dir, meta))
     return jsonify({**meta, 'segments': segments, 'summary': summary,
                     'has_audio': has_audio, 'cost': usage.cost_for(ref=task_id)})
 
@@ -2586,6 +2585,17 @@ def api_history_summary(task_id):
     return jsonify({'ok': True, 'summary': summary})
 
 
+def _kept_audio(task_dir, meta, default_ext=''):
+    """「保留音频」留在结果目录里的那一份：results/<tid>/audio<meta.audio_ext>。没有就返回 ''。
+    播放器、详情页的 has_audio、出处片段（_local_audio）都从这里找，免得各找各的。
+    default_ext：meta 里没记扩展名时按哪个找（播放器接口对老记录按 .wav）。"""
+    ext = (meta or {}).get('audio_ext') or default_ext
+    if not ext:
+        return ''
+    path = os.path.join(task_dir, f'audio{ext}')
+    return path if os.path.isfile(path) else ''
+
+
 @app.route('/api/history/<task_id>/audio')
 def api_history_audio(task_id):
     """Serve the saved audio file for a transcription."""
@@ -2602,9 +2612,9 @@ def api_history_audio(task_id):
         meta = json.load(f)
 
     audio_ext = meta.get('audio_ext') or '.wav'
-    audio_path = os.path.join(task_dir, f"audio{audio_ext}")
+    audio_path = _kept_audio(task_dir, meta, default_ext='.wav')
 
-    if not os.path.isfile(audio_path):
+    if not audio_path:
         return jsonify({'error': 'Audio file not found'}), 404
 
     mime_map = {
@@ -5794,7 +5804,19 @@ def _local_audio(task_id):
     if up and os.path.isfile(up):
         return up
     hits = _glob.glob(os.path.join(config.UPLOAD_FOLDER, task_id + '.*'))
-    return hits[0] if hits else ''
+    if hits:
+        return hits[0]
+    # 上传的原文件转完就删了；开了「保留音频」的在结果目录里还有一份（播放器放的就是它）。
+    # 调用方只读它来切片段，不删不挪
+    if not _is_valid_task_id(task_id):
+        return ''
+    task_dir = os.path.join(config.RESULTS_FOLDER, task_id)
+    try:
+        with open(os.path.join(task_dir, 'meta.json'), 'r', encoding='utf-8') as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        return ''
+    return _kept_audio(task_dir, meta if isinstance(meta, dict) else {})
 
 
 def _make_clip(task_id, start, dur):
