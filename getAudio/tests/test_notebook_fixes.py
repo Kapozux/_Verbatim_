@@ -99,14 +99,20 @@ t.check('长文档只送目录 + 抽样', len(s) <= sources.GUIDE_SAMPLE_CHARS +
 t.check('概述：坏 id → 404', r.get('/api/sources/guide?doc=nope').status_code == 404
         and r.get('/api/sources/guide?task=../../etc').status_code == 404)
 
-tid = 'a' * 32
-import os  # noqa: E402
+import os, uuid  # noqa: E402
+tid = str(uuid.uuid4())  # 真实的转写 id 就是这个形状（带连字符的 uuid4）
 os.makedirs(os.path.join(A.config.RESULTS_FOLDER, tid))
 with open(os.path.join(A.config.RESULTS_FOLDER, tid, 'summary.json'), 'w', encoding='utf-8') as f:
     json.dump({'overview': 'An episode about hiring.', 'sections': [{'title': 'Hiring'}, {'title': 'Pay'}]}, f)
 gt = r.get(f'/api/sources/guide?task={tid}').get_json()
-t.check('转写用现成的摘要', gt['guide'] == {'summary': 'An episode about hiring.', 'topics': ['Hiring', 'Pay']}
+t.check('转写用现成的摘要（真实的 uuid 形状 id）',
+        (gt.get('guide') or {}) == {'summary': 'An episode about hiring.', 'topics': ['Hiring', 'Pay']}
         and len(calls) == 1)
+t.check('转写概述：没有摘要的期返回空、不是 404',
+        r.get(f'/api/sources/guide?task={uuid.uuid4()}').get_json() == {'guide': None})
+t.check('转写概述：不是转写 id 形状的 → 404',
+        all(r.get('/api/sources/guide', query_string={'task': bad}).status_code == 404
+            for bad in ('a' * 32, '../' + tid, tid + '/..', tid.upper(), tid.replace('-', '/'))))
 
 # ---- 6 材料太多：不只拿片头；没重点先挑主题再检索；播客太短接着写 ----
 pid2 = r.post('/api/projects', json={'name': 'Big show'}).get_json()['id']
