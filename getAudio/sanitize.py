@@ -43,8 +43,11 @@ _FILLER_CHARS = set('嗯呃啊哦唔呐呗哈嘛呀么呢哎诶嗨欸')
 # format_seconds 对超过 100 分钟的音频会给出 `173:12` 这种分钟数，写死两位的话
 # 整条长稿从 1:40:00 往后全被判成坏时间戳、继承上一条，时间轴直接销毁。
 _TS_RE = re.compile(r'^\d{1,3}:\d{2}(:\d{2})?$')
-# 文字里漏出来的畸形时间戳残片，如 [0m3s30m433ms]、[00:1a]
-_BROKEN_TS_IN_TEXT = re.compile(r'\[\s*\d[0-9a-zA-Z:.\s]*m?s?\]')
+# 文字里漏出来的畸形时间戳残片，如 [0m3s30m433ms]、[00:1a]。方括号里要**像时间**才算：
+# 数字后面跟时间单位（h / m / s / ms，可连着好几节），或者「数字:…」带冒号。
+# 纯数字、小数、空格隔开的数字不算——arr[0]、参考文献[3]、[2026]、[0.5] 是正文。
+_BROKEN_TS_IN_TEXT = re.compile(
+    r'\[\s*(?:(?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+|\d+\s*:[0-9a-zA-Z:.\s]*)\]')
 
 
 def _core(text):
@@ -134,19 +137,23 @@ def clean_transcript(segments, silence_intervals=None, duration=None):
     """清洗一份转写稿，返回 (clean_segments, report)。
 
     report = {'removed': int, 'filler_runs': int, 'loops': int,
-              'bad_ts': int, 'silence_dropped': int, 'ts_repaired': int}
+              'bad_ts': int, 'silence_dropped': int, 'ts_repaired': int,
+              'intra_loops': int, 'ts_fragments': int}
+    ts_fragments：正文里被剥掉时间戳残片的段数（只改了字、没删段也要算动过）。
     duration（音频秒数）给了就顺带重建单调时间轴，修 Precise 的坏时间戳。
     绝不原地改传入的 list。
     """
     report = {'removed': 0, 'filler_runs': 0, 'loops': 0,
               'bad_ts': 0, 'silence_dropped': 0, 'ts_repaired': 0,
-              'intra_loops': 0}
+              'intra_loops': 0, 'ts_fragments': 0}
 
     # —— 0) 逐段清文字（含段内死循环折叠）+ 修时间戳 ——
     segs = []
     for s in segments:
         raw = s.get('text', '')
         text = _clean_text(raw)
+        if _BROKEN_TS_IN_TEXT.search(raw or ''):  # 剥了时间戳残片 → 文字变了，要留原始稿
+            report['ts_fragments'] += 1
         if len(raw) - len(text) >= 40:  # 一段里折掉了一大片 → 记一次段内死循环
             report['intra_loops'] += 1
         if not text:
