@@ -22,7 +22,8 @@ def clean_one(text):
 # ---- 正文里的方括号数字不是时间残片，一个字都不该少
 for text in ('所以 arr[0] 就是第一个元素，arr[1] 是第二个',
              'dp[2] = dp[1] + dp[0]，参考文献[3]里有证明',
-             'In [2026] the matrix row is [1 2 3] and the step is [0.5]'):
+             'In [2026] the matrix row is [1 2 3] and the step is [0.5]',
+             '切片 arr[1:2] 和 s[0:10]，二维的 m[0][1:3] 也一样'):
     got, report = clean_one(text)
     t.check(f'方括号数字原样保留：{text[:16]}', got == text and not report['ts_fragments'], f'{got!r} {report}')
 
@@ -32,7 +33,8 @@ for text, want in (('前面[0m3s30m433ms]后面', '前面后面'),
                    ('前面[ 1h2m3s ]后面', '前面后面'),
                    ('前面[00:12]后面', '前面后面'),
                    ('前面[00:1a]后面', '前面后面'),
-                   ('前面[00:12:34]后面', '前面后面')):
+                   ('前面[00:12:34]后面', '前面后面'),
+                   ('and then [00:12] we moved on', 'and then  we moved on')):
     got, report = clean_one(text)
     t.check(f'时间残片剥掉：{text}', got == want and report['ts_fragments'] == 1, f'{got!r} {report}')
 
@@ -59,6 +61,8 @@ raw_path = os.path.join(config.RESULTS_FOLDER, 'leak0001', 'transcript_raw.json'
 raw = json.load(open(raw_path, encoding='utf-8')) if os.path.isfile(raw_path) else None
 saved = json.load(open(os.path.join(config.RESULTS_FOLDER, 'leak0001', 'transcript.json'), encoding='utf-8'))
 t.check('只剥了残片：留下原始稿', raw == leaked and saved[0]['text'] == '这一句混进了残片', f'raw={raw} saved={saved}')
+meta = json.load(open(os.path.join(config.RESULTS_FOLDER, 'leak0001', 'meta.json'), encoding='utf-8'))
+t.check('只剥了残片：meta.json 里记了剥过几段', (meta.get('sanitized') or {}).get('ts_fragments') == 1, f"{meta.get('sanitized')}")
 
 A._save_results('plain001', '课.m4a', 'gemini', AUDIO, plain, None)
 t.check('没动过的稿不多写一份原始稿',
