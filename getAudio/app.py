@@ -4261,6 +4261,46 @@ def _fill_missing_dates(state, limit=30):
             _update_meta(mp, {'upload_date': d})
 
 
+# 抽卡线程自己管的字段。chain.json 里别的（名字、视频表、期数、预设……）在抽卡的这几分钟里
+# 可能被别的请求改过（加录音、改名、拿掉来源），线程手里那份是开工时读的，不能整份写回去（GitHub #39）。
+_BUILD_KEYS = ('stage', 'analyzed_done', 'analyzed_ok', 'reused', 'final_doc', 'overview_behind',
+               'error', 'finished_at')
+_BUILD_CLEARS = ('error', 'overview_behind')      # 线程会主动清掉的：手里没有就从盘上拿掉
+_BUILD_VIDEO_KEYS = ('upload_date', 'date_checked')   # 每一期里线程会补的（_fill_missing_dates）
+
+
+def _save_build_state(state):
+    """抽卡线程落盘：持锁重读盘上的 chain.json，只把线程自己管的字段盖上去，再原子写回。
+    每期的字段按 task_id 对上、只补空着的；盘上新加的期原样留着，盘上已经拿掉的期不写回来。
+    盘上读不到（刚建还没写过 / 笔记本被删了）就跟以前一样交给 _save_chain：目录没了它不写。"""
+    with _chain_write_lock:
+        try:
+            cur = _read_chain(state['id'])
+        except Exception:  # noqa: BLE001
+            _save_chain(state)
+            return
+        for k in _BUILD_KEYS:
+            if k in state:
+                cur[k] = state[k]
+            elif k in _BUILD_CLEARS:
+                cur.pop(k, None)
+        mine = {v.get('task_id'): v for v in state.get('videos') or [] if v.get('task_id')}
+        for v in cur.get('videos') or []:
+            m = mine.get(v.get('task_id')) or {}
+            for k in _BUILD_VIDEO_KEYS:
+                if m.get(k) and not v.get(k):
+                    v[k] = m[k]
+        _save_chain(cur)
+
+
+def _still_in_chain(cid, task_id):
+    """这一期还在盘上的视频表里吗（抽卡途中被拿掉的来源，卡片就别再写了）。调用方持 _chain_write_lock。"""
+    try:
+        return any(v.get('task_id') == task_id for v in _read_chain(cid).get('videos') or [])
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _build_collection_inner(state, rewrite_overview=True):
     import ask
     from analyze import analyze_episode, synthesize_collection
@@ -4272,7 +4312,7 @@ def _build_collection_inner(state, rewrite_overview=True):
         state['stage'] = 'analyzing'
         state['analyzed_done'] = 0
         state.pop('error', None)
-        _save_chain(state)
+        _save_build_state(state)
         have = _cards_file_index(cdir)          # 这个合集自己已经有的
         elsewhere = _cards_by_task()            # 别的博主 / 合集里抽过的
         vids = [v for v in state['videos'] if v.get('task_id')]
@@ -4303,7 +4343,10 @@ def _build_collection_inner(state, rewrite_overview=True):
                                              preset=state.get('analysis_preset'), segments=segs,
                                              duration=_task_duration(tid))
                     ep['task_id'] = tid
-                with lock:
+                # 跟「拿掉来源」用同一把锁：它在锁里删这期的卡片文件，这里就不会在它删完之后又写一份
+                with lock, _chain_write_lock:
+                    if not _still_in_chain(cid, tid):
+                        return None
                     path = _cards_path_for(cdir, v['index'], tid, have)
                     with open(path, 'w', encoding='utf-8') as f:
                         json.dump(ep, f, ensure_ascii=False)
@@ -4314,7 +4357,7 @@ def _build_collection_inner(state, rewrite_overview=True):
             finally:
                 with lock:
                     state['analyzed_done'] = state.get('analyzed_done', 0) + 1
-                    _save_chain(state)
+                    _save_build_state(state)
 
         with ThreadPoolExecutor(max_workers=config.CHAIN_ANALYSIS_CONCURRENCY) as pool:
             episodes = [e for e in pool.map(usage.bound(one), vids) if e]
@@ -4322,7 +4365,7 @@ def _build_collection_inner(state, rewrite_overview=True):
         state['reused'] = len(vids) - fresh[0]
         if episodes and state.get('analyzed_ok'):
             state['stage'] = 'synthesizing'
-            _save_chain(state)
+            _save_build_state(state)
             _annotate_speakers(cdir, episodes)
             if rewrite_overview or not _overview_written_this_month(cdir):
                 md = synthesize_collection(episodes, state['author'], kind=state.get('collection_kind', 'mixed'),
@@ -4340,7 +4383,7 @@ def _build_collection_inner(state, rewrite_overview=True):
         state['error'] = str(e)
     finally:
         state['finished_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        _save_chain(state)
+        _save_build_state(state)
 
 
 def _collection_members(body):
@@ -7731,6 +7774,7 @@ def api_chain_retry(chain_id):
         _project_refresh(chain_id)
         return jsonify({'ok': True})
     if state.get('kind') == 'collection':     # 合集没有链接可探测：直接重建（已有的卡复用）
+        _save_chain(state)                    # 上面按请求改的设置在这里落盘：抽卡线程只写它自己管的字段
         threading.Thread(target=_build_collection, args=(state,), daemon=True).start()
         return jsonify({'ok': True})
     # run_chain 会重新 probe + 去重复用（已转写的跳过），只有缺的会真正重下重转
