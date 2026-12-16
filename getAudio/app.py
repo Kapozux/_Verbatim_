@@ -5693,7 +5693,7 @@ def api_source_guide():
     lang = 'zh' if request.args.get('lang') == 'zh' else 'en'
     tid = request.args.get('task') or ''
     if tid:
-        if not re.fullmatch(r'[0-9a-f]{32}', tid):
+        if not _is_valid_task_id(tid):
             return jsonify({'error': 'Not found'}), 404
         try:
             with open(os.path.join(config.RESULTS_FOLDER, tid, 'summary.json'), 'r', encoding='utf-8') as f:
