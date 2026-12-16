@@ -104,12 +104,15 @@ tid = str(uuid.uuid4())  # 真实的转写 id 就是这个形状（带连字符�
 os.makedirs(os.path.join(A.config.RESULTS_FOLDER, tid))
 with open(os.path.join(A.config.RESULTS_FOLDER, tid, 'summary.json'), 'w', encoding='utf-8') as f:
     json.dump({'overview': 'An episode about hiring.', 'sections': [{'title': 'Hiring'}, {'title': 'Pay'}]}, f)
-gt = r.get(f'/api/sources/guide?task={tid}').get_json()
+rt = r.get(f'/api/sources/guide?task={tid}')
+gt = rt.get_json() or {}
 t.check('转写用现成的摘要（真实的 uuid 形状 id）',
-        (gt.get('guide') or {}) == {'summary': 'An episode about hiring.', 'topics': ['Hiring', 'Pay']}
+        rt.status_code == 200
+        and (gt.get('guide') or {}) == {'summary': 'An episode about hiring.', 'topics': ['Hiring', 'Pay']}
         and len(calls) == 1)
 t.check('转写概述：没有摘要的期返回空、不是 404',
-        r.get(f'/api/sources/guide?task={uuid.uuid4()}').get_json() == {'guide': None})
+        (lambda x: x.status_code == 200 and x.get_json() == {'guide': None})(
+            r.get(f'/api/sources/guide?task={uuid.uuid4()}')))
 t.check('转写概述：不是转写 id 形状的 → 404',
         all(r.get('/api/sources/guide', query_string={'task': bad}).status_code == 404
             for bad in ('a' * 32, '../' + tid, tid + '/..', tid.upper(), tid.replace('-', '/'))))
