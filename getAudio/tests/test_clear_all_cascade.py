@@ -60,6 +60,7 @@ A._reg_save = real_save
 body = r.get_json() or {}
 t.check('清空成功', r.status_code == 200 and body.get('ok') is True, r.get_data(as_text=True))
 t.check('正在转写的那条跳过', body.get('skipped') == 1 and os.path.isdir(os.path.join(R, busy)), str(body))
+t.check('deleted 只数真的删掉的两条，没删成的不算', body.get('deleted') == 2, str(body))
 t.check('目录真的删了', not os.path.isdir(os.path.join(R, a)) and not os.path.isdir(os.path.join(R, b)))
 
 reg = A._reg(nb_a)
@@ -79,5 +80,17 @@ t.check('来源栏不再列出删掉的转写', a not in shown and b not in show
 src_b = client.get(f'/api/chain/{nb_b}/sources').get_json() or {}
 t.check('笔记本 B 来源栏没有「转写中」的条目',
         not any(x.get('status') == 'transcribing' for x in src_b.get('recordings') or []), str(src_b.get('recordings')))
+
+# 单条删除：目录没删成就报错，笔记本里那条和 tasks.db 的行都留着
+A.shutil.rmtree = lambda p, *x, **k: None
+r = client.delete(f'/api/history/{stuck}')
+A.shutil.rmtree = real_rmtree
+t.check('单条删除没删成：报错、不级联',
+        r.status_code == 500 and taskdb.get(stuck) is not None
+        and stuck in [x.get('task_id') for x in A._reg(nb_a)['recordings']], r.get_data(as_text=True))
+r = client.delete(f'/api/history/{stuck}')
+t.check('单条删除删成了：照旧级联',
+        r.status_code == 200 and taskdb.get(stuck) is None
+        and stuck not in [x.get('task_id') for x in A._reg(nb_a)['recordings']], r.get_data(as_text=True))
 
 t.finish()

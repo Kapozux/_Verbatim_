@@ -2683,6 +2683,8 @@ def api_history_delete(task_id):
     if os.path.isdir(task_dir):
         shutil.rmtree(task_dir, ignore_errors=True)
         library.changed(task_id)
+        if os.path.isdir(task_dir):   # 没删成（文件被占用等）：不级联，笔记本里那条和 tasks.db 的行都留着
+            return jsonify({'error': '没能删掉这条转写的文件，请稍后再试'}), 500
         _forget_transcripts([task_id])
         return jsonify({'ok': True})
     return jsonify({'error': 'Not found'}), 404
@@ -2842,8 +2844,8 @@ def api_history_clear():
         if os.path.isdir(task_dir):
             shutil.rmtree(task_dir, ignore_errors=True)
             library.changed(name)
-            deleted += 1
-            if not os.path.isdir(task_dir):   # 没删成的（文件被占用等）不级联，不然笔记本里丢了一条还在的转写
+            if not os.path.isdir(task_dir):   # 没删成的（文件被占用等）不算删了、也不级联，不然笔记本里丢了一条还在的转写
+                deleted += 1
                 gone.append(name)
     _forget_transcripts(gone)
 
