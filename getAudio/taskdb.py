@@ -126,6 +126,12 @@ def delete(task_id):
         c.execute('DELETE FROM tasks WHERE id=?', (task_id,))
 
 
+def delete_many(task_ids):
+    """一批转写删了（清空全部历史）：一次事务删掉这些行。"""
+    with _write_lock, _conn() as c:
+        c.executemany('DELETE FROM tasks WHERE id=?', [(t,) for t in task_ids])
+
+
 def unfinished():
     """服务启动时调用：返回所有没跑完的任务行。"""
     with _conn() as c:
