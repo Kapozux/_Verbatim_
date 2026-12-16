@@ -126,7 +126,8 @@ for label, first in (('旧稿排前面', old), ('旧稿排后面', new)):
 # 日期缺失 / 格式坏：有正常日期的那份赢；都没有时两种顺序给出同一份
 vid = new_vid()
 dated = transcript(vid, 'gemini35', OLD_DATE, 'DATED')
-for bad_label, bad_date in (('缺日期', None), ('日期格式坏', 'not a date'), ('日期不是字符串', 20261201)):
+for bad_label, bad_date in (('缺日期', None), ('日期格式坏', 'not a date'), ('日期不是字符串', 20261201),
+                           ('像日期但不存在', '2026-99-99 99:99:99'), ('日期后面拖着别的字', '2027-01-01 00:00:00junk')):
     vid = new_vid()
     dated = transcript(vid, 'gemini35', OLD_DATE, 'DATED')
     bad = transcript(vid, 'gemini35', bad_date, 'BAD')

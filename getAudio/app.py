@@ -3082,7 +3082,14 @@ def _reusable_result_meta(task_id, require_speakers=False):
     return meta
 
 
-_META_DATE_RE = re.compile(r'\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?')
+def _meta_date_key(value):
+    """meta.date → 能比先后的 'YYYY-MM-DD HH:MM:SS'；不是真的日期时间（缺、不是字符串、2026-99-99、后面拖着别的字）给 ''。"""
+    if not isinstance(value, str):
+        return ''
+    try:
+        return datetime.fromisoformat(value.strip()).strftime('%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        return ''
 
 
 def _video_id_index(require_speakers=False):
@@ -3110,9 +3117,7 @@ def _video_id_index(require_speakers=False):
         meta = _reusable_result_meta(name, require_speakers)
         if meta is None:
             continue
-        date = meta.get('date')
-        date = date[:19].replace('T', ' ') if isinstance(date, str) and _META_DATE_RE.match(date) else ''
-        key = (date, name)
+        key = (_meta_date_key(meta.get('date')), name)
         offer(meta.get('video_id'), key)
         fn = meta.get('filename')
         m = _VID_IN_NAME.search(fn if isinstance(fn, str) else '')
