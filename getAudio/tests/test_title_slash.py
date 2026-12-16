@@ -62,6 +62,20 @@ for sent, want in [('lectures/week 3/talk.wav', 'talk.wav'),
         A._save_results(tid, passed, 'gemini35', AUDIO, list(SEGS), None)
         t.check(f'上传 {sent!r} 存下来的名字', saved_name(tid) == want, saved_name(tid))
 
+# 批量上传、往笔记本里传：回给页面的名字跟任务表里的一样，也只是文件名
+r = client.post('/upload_batch', data={'audios': (io.BytesIO(b'\0' * 64), 'lectures/week 3/batch.wav'),
+                                       'engine': 'gemini35'}, content_type='multipart/form-data')
+rows = (r.get_json() or {}).get('tasks') or []
+t.check('批量上传：返回的名字只留文件名', r.status_code == 200 and [x.get('filename') for x in rows] == ['batch.wav'],
+        r.get_data(as_text=True))
+nb = (client.post('/api/projects', json={'name': 'Uploads'}).get_json() or {}).get('id')
+r = client.post(f'/api/chain/{nb}/sources/upload',
+                data={'audios': (io.BytesIO(b'\0' * 64), 'lectures/week 3/nb.wav'), 'engine': 'gemini35'},
+                content_type='multipart/form-data')
+rows = (r.get_json() or {}).get('tasks') or []
+t.check('往笔记本里传：返回的名字只留文件名', r.status_code == 200 and [x.get('filename') for x in rows] == ['nb.wav'],
+        r.get_data(as_text=True))
+
 # 反斜杠在 multipart 头里会被 werkzeug 当转义吃掉，走不到这一步；直接测取名的那一个函数
 t.check('Windows 路径只留文件名', A._upload_display_name('C:\\Users\\me\\Desktop\\课堂.wav') == '课堂.wav',
         A._upload_display_name('C:\\Users\\me\\Desktop\\课堂.wav'))

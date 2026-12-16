@@ -2262,7 +2262,7 @@ def upload_batch():
     for file in files:
         task_id, error = _enqueue_task(file, engine, speaker_count, scenes=want)
         results.append({
-            'filename': file.filename,
+            'filename': _upload_display_name(file.filename),
             'task_id': task_id,
             'error': error,
         })
@@ -5087,7 +5087,7 @@ def api_project_upload(chain_id):
     for f in request.files.getlist('audios'):
         tid, err = _enqueue_task(f, engine, _parse_speaker_count(request.form.get('speaker_count')),
                                  extra_meta={'project_id': chain_id})
-        results.append({'filename': f.filename, 'task_id': tid, 'error': err})
+        results.append({'filename': _upload_display_name(f.filename), 'task_id': tid, 'error': err})
     if not any(r['task_id'] for r in results):
         return jsonify({'error': 'Nothing to transcribe', 'tasks': results}), 400
     return jsonify({'ok': True, 'tasks': results})
