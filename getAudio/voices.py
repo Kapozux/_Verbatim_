@@ -340,6 +340,8 @@ def find_original(tid):
     name = meta.get('filename') or ''
     if not name or not _AUDIO_EXT.search(name):
         return None
+    if '/' in name or '\\' in name:      # 链接来的标题（里面可以有 /），不是磁盘上的文件名：不拿去拼路径
+        return None
     want = meta.get('duration_seconds')
     for base in SEARCH_DIRS:
         base = os.path.expanduser(base)

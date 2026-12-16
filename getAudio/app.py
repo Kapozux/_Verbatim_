@@ -679,6 +679,10 @@ def _save_results(task_id, original_filename, engine, audio_source_path,
                   segments, summary, model_review=False, extra_meta=None):
     """Persist transcription results to results/<task_id>/。
 
+    original_filename：显示用的名字，原样存进 meta.filename。链接来的期传的是视频标题，
+    里面的 / 不是目录分隔符（「2026/11/05 直播回放」），这里不能 basename；
+    上传 / 本机文件在入口处（_enqueue_task / _enqueue_local_task）就已经只留文件名了。
+
     extra_meta：额外并进 meta.json 的字段（如 source_url / video_id，
     来自链接的转写才有）——资料库靠它们做「贴链接找转录」。
 
@@ -714,7 +718,7 @@ def _save_results(task_id, original_filename, engine, audio_source_path,
 
     meta = {
         'id': task_id,
-        'filename': os.path.basename(original_filename or ''),
+        'filename': original_filename or '',
         'engine': engine,
         'date': __import__('datetime').datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         'audio_ext': ext if keep_audio else '',
@@ -1747,6 +1751,11 @@ def _scene_meta(extra_meta, scenes, bad, path):
     return extra_meta
 
 
+def _upload_display_name(name):
+    """上传文件的显示名：客户端给的名字可能带目录（文件夹上传、Windows 的反斜杠路径、..），只留最后一段。"""
+    return os.path.basename((name or '').replace('\\', '/'))
+
+
 def _enqueue_task(file, engine, speaker_count=None, extra_meta=None, scenes=False):
     """校验并保存单个文件，建队列并提交到线程池。
 
@@ -1776,7 +1785,8 @@ def _enqueue_task(file, engine, speaker_count=None, extra_meta=None, scenes=Fals
         return None, bad
 
     # 先落库再入队：服务中途重启也能从 DB 找回这个任务
-    taskdb.create(task_id, file.filename, engine, speaker_count, filepath)
+    display = _upload_display_name(file.filename)
+    taskdb.create(task_id, display, engine, speaker_count, filepath)
 
     q = _TaskQueue(task_id)
     tasks[task_id] = q
@@ -1784,7 +1794,7 @@ def _enqueue_task(file, engine, speaker_count=None, extra_meta=None, scenes=Fals
     # 模型体检：只对【云引擎】转的稿开（内容本就上了云，体检不增加隐私暴露）；
     # 本地 Whisper 转的（多半是为隐私留本地的）不送云体检。
     submit_transcription(
-        engine, run_transcription, task_id, filepath, engine, file.filename, q,
+        engine, run_transcription, task_id, filepath, engine, display, q,
         speaker_count, False, engine != 'whisper', extra_meta=extra_meta,
     )
 
@@ -2252,7 +2262,7 @@ def upload_batch():
     for file in files:
         task_id, error = _enqueue_task(file, engine, speaker_count, scenes=want)
         results.append({
-            'filename': file.filename,
+            'filename': _upload_display_name(file.filename),
             'task_id': task_id,
             'error': error,
         })
@@ -5120,7 +5130,7 @@ def api_project_upload(chain_id):
     for f in request.files.getlist('audios'):
         tid, err = _enqueue_task(f, engine, _parse_speaker_count(request.form.get('speaker_count')),
                                  extra_meta={'project_id': chain_id})
-        results.append({'filename': f.filename, 'task_id': tid, 'error': err})
+        results.append({'filename': _upload_display_name(f.filename), 'task_id': tid, 'error': err})
     if not any(r['task_id'] for r in results):
         return jsonify({'error': 'Nothing to transcribe', 'tasks': results}), 400
     return jsonify({'ok': True, 'tasks': results})
